@@ -1,0 +1,494 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Study Whiteboard</title>
+  
+  <!-- Load PDF.js -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
+    body { display: flex; flex-direction: column; height: 100vh; overflow: hidden; background: #cbd5e1; }
+
+    /* Top Bar */
+    header {
+      background: #1e293b;
+      color: white;
+      padding: 12px 24px;
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      z-index: 100;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.15);
+    }
+    button.upload-btn {
+      background: #3b82f6;
+      color: white;
+      border: none;
+      padding: 8px 16px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 14px;
+      font-weight: 500;
+    }
+    button.upload-btn:hover { background: #2563eb; }
+    button.save-btn {
+      background: #10b981;
+      color: white;
+      border: none;
+      padding: 8px 16px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 14px;
+      font-weight: 500;
+    }
+    button.save-btn:hover { background: #059669; }
+    button.save-btn:disabled {
+      background: #64748b;
+      cursor: wait;
+    }
+    .hint { font-size: 13px; color: #94a3b8; }
+    #status { font-size: 13px; color: #38bdf8; margin-left: auto; }
+
+    /* Custom Notification Banner (replaces alert() cleanly) */
+    #message-banner {
+      display: none;
+      background: #fee2e2;
+      color: #991b1b;
+      border-bottom: 1px solid #fecaca;
+      padding: 10px 24px;
+      font-size: 13px;
+      align-items: center;
+      justify-content: space-between;
+      z-index: 99;
+    }
+    #message-banner button {
+      background: none;
+      border: none;
+      color: #991b1b;
+      font-weight: bold;
+      cursor: pointer;
+      font-size: 16px;
+    }
+
+    /* Scrollable Viewport */
+    #viewport {
+      flex: 1;
+      overflow: auto;
+      position: relative;
+    }
+
+    /* Whiteboard Canvas (~2 PDFs wide, expands downward infinitely) */
+    #whiteboard {
+      position: relative;
+      width: 1750px;
+      min-height: 2000px;
+      background-color: #ffffff;
+      background-image: radial-gradient(#cbd5e1 1px, transparent 1px);
+      background-size: 24px 24px;
+      padding: 40px;
+      margin: 0 auto;
+      box-shadow: 0 0 20px rgba(0,0,0,0.08);
+    }
+
+    /* Left-Side PDF Stack */
+    #pdf-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 24px;
+      width: fit-content;
+      pointer-events: none; /* Prevents PDF canvases from blocking double-clicks nearby */
+    }
+    .pdf-divider {
+      font-size: 12px;
+      color: #64748b;
+      background: #f1f5f9;
+      padding: 4px 10px;
+      border-radius: 4px;
+      border: 1px solid #cbd5e1;
+      width: fit-content;
+    }
+    .pdf-page {
+      background: white;
+      border: 1px solid #cbd5e1;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+      overflow: hidden;
+    }
+    .pdf-page canvas,
+    .pdf-page img {
+      display: block;
+    }
+
+    /* Draggable Text Boxes */
+    .text-box {
+      position: absolute;
+      width: 320px;
+      min-height: 100px;
+      background: rgba(255, 255, 255, 0.96);
+      border: 1px solid #94a3b8;
+      border-radius: 6px;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+      display: flex;
+      flex-direction: column;
+      resize: both;
+      overflow: hidden;
+      z-index: 10;
+    }
+    .text-box:focus-within {
+      border-color: #3b82f6;
+      box-shadow: 0 6px 18px rgba(59, 130, 246, 0.2);
+      z-index: 50;
+    }
+    .box-handle {
+      height: 22px;
+      background: #f1f5f9;
+      border-bottom: 1px solid #e2e8f0;
+      cursor: grab;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 0 8px;
+      user-select: none;
+      color: #94a3b8;
+      font-size: 12px;
+    }
+    .box-handle:active { cursor: grabbing; }
+    .delete-btn {
+      background: none;
+      border: none;
+      color: #94a3b8;
+      cursor: pointer;
+      font-size: 15px;
+      line-height: 1;
+    }
+    .delete-btn:hover { color: #ef4444; }
+
+    .box-editor {
+      flex: 1;
+      padding: 10px 12px;
+      outline: none;
+      font-size: 15px;
+      line-height: 1.5;
+      color: #1e293b;
+      overflow-y: auto;
+      white-space: pre-wrap;
+    }
+    .box-editor:empty:before {
+      content: "Type notes here...";
+      color: #94a3b8;
+    }
+  </style>
+</head>
+<body>
+
+  <header>
+    <button class="upload-btn" onclick="document.getElementById('file-input').click()">
+      + Upload PDF
+    </button>
+    <button class="save-btn" id="save-btn" onclick="saveWhiteboard()">
+      💾 Save Whiteboard
+    </button>
+    <input type="file" id="file-input" accept=".pdf,application/pdf" style="display: none;">
+    <span class="hint">Double-click anywhere on the whiteboard to create a draggable text box.</span>
+    <span id="status"></span>
+  </header>
+
+  <div id="message-banner">
+    <span id="message-text"></span>
+    <button onclick="document.getElementById('message-banner').style.display='none'">×</button>
+  </div>
+
+  <div id="viewport">
+    <div id="whiteboard">
+      <div id="pdf-stack"></div>
+    </div>
+  </div>
+
+  <script>
+    const fileInput = document.getElementById('file-input');
+    const whiteboard = document.getElementById('whiteboard');
+    const pdfStack = document.getElementById('pdf-stack');
+    const statusEl = document.getElementById('status');
+    const messageBanner = document.getElementById('message-banner');
+    const messageText = document.getElementById('message-text');
+    const saveBtn = document.getElementById('save-btn');
+
+    function showMessage(msg) {
+      messageText.textContent = msg;
+      messageBanner.style.display = 'flex';
+    }
+
+    // --- 1. HIGH-RESOLUTION PDF UPLOAD & STACKING ---
+    fileInput.addEventListener('change', async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+
+      if (typeof pdfjsLib === 'undefined') {
+        showMessage('PDF library failed to load. Please check your internet connection and refresh.');
+        return;
+      }
+
+      messageBanner.style.display = 'none';
+      statusEl.textContent = `Loading "${file.name}"...`;
+
+      try {
+        const arrayBuffer = await file.arrayBuffer();
+        
+        // Disable external worker so it runs cleanly both in preview and from a local HTML file
+        const loadingTask = pdfjsLib.getDocument({
+          data: arrayBuffer,
+          disableWorker: true
+        });
+
+        const pdf = await loadingTask.promise;
+
+        // Add a subtle file label above this PDF's pages
+        const label = document.createElement('div');
+        label.className = 'pdf-divider';
+        label.textContent = `📄 ${file.name} (${pdf.numPages} pages)`;
+        pdfStack.appendChild(label);
+
+        // Display scale keeps the ~800px visual width on the 1750px whiteboard;
+        // High-DPI backing multiplier renders 4x pixel density (16x total pixels) for crisp zooming.
+        const displayScale = 1.3;
+        const resolutionMultiplier = Math.max(window.devicePixelRatio || 1, 4);
+
+        // Render every page and append to the bottom of the stack
+        for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
+          statusEl.textContent = `Rendering HD page ${pageNum} of ${pdf.numPages}...`;
+          
+          const displayViewport = (await pdf.getPage(pageNum)).getViewport({ scale: displayScale });
+          const page = await pdf.getPage(pageNum);
+          const renderViewport = page.getViewport({ scale: displayScale * resolutionMultiplier });
+
+          const pageWrapper = document.createElement('div');
+          pageWrapper.className = 'pdf-page';
+          pageWrapper.style.width = Math.round(displayViewport.width) + 'px';
+          pageWrapper.style.height = Math.round(displayViewport.height) + 'px';
+
+          const canvas = document.createElement('canvas');
+          const ctx = canvas.getContext('2d', { alpha: false });
+
+          // High-resolution backing buffer
+          canvas.width = Math.floor(renderViewport.width);
+          canvas.height = Math.floor(renderViewport.height);
+
+          // Exact visual layout dimensions on the whiteboard
+          canvas.style.width = Math.round(displayViewport.width) + 'px';
+          canvas.style.height = Math.round(displayViewport.height) + 'px';
+
+          pageWrapper.appendChild(canvas);
+          pdfStack.appendChild(pageWrapper);
+
+          await page.render({
+            canvasContext: ctx,
+            viewport: renderViewport
+          }).promise;
+        }
+
+        expandCanvasIfNeeded();
+        statusEl.textContent = '';
+      } catch (err) {
+        console.error(err);
+        statusEl.textContent = '';
+        showMessage('Could not load PDF: ' + err.message);
+      } finally {
+        fileInput.value = ''; // Allows uploading more PDFs right after
+      }
+    });
+
+    // --- 2. EXPAND WHITEBOARD DOWNWARD ---
+    function expandCanvasIfNeeded(extraBottomY = 0) {
+      const stackBottom = pdfStack.offsetTop + pdfStack.offsetHeight;
+      const highestPoint = Math.max(stackBottom, extraBottomY);
+      const currentHeight = parseInt(whiteboard.style.minHeight) || 2000;
+
+      if (highestPoint + 800 > currentHeight) {
+        whiteboard.style.minHeight = (highestPoint + 1200) + 'px';
+      }
+    }
+
+    // --- 3. DOUBLE-CLICK TO CREATE DRAGGABLE TEXT BOXES ---
+    whiteboard.addEventListener('dblclick', (e) => {
+      // Only spawn when double-clicking the open whiteboard area
+      if (e.target !== whiteboard) return;
+
+      const rect = whiteboard.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const y = e.clientY - rect.top;
+
+      createTextBox(x, y);
+    });
+
+    function createTextBox(x, y) {
+      const box = document.createElement('div');
+      box.className = 'text-box';
+      box.style.left = Math.max(10, x) + 'px';
+      box.style.top = Math.max(10, y) + 'px';
+
+      // Top Drag Handle
+      const handle = document.createElement('div');
+      handle.className = 'box-handle';
+      handle.innerHTML = '<span>⋮⋮ Drag</span>';
+
+      const deleteBtn = document.createElement('button');
+      deleteBtn.className = 'delete-btn';
+      deleteBtn.innerHTML = '&times;';
+      deleteBtn.title = 'Delete box';
+      handle.appendChild(deleteBtn);
+
+      // Editable Text Area
+      const editor = document.createElement('div');
+      editor.className = 'box-editor';
+      editor.contentEditable = true;
+
+      box.appendChild(handle);
+      box.appendChild(editor);
+      whiteboard.appendChild(box);
+
+      attachTextBoxEvents(box);
+      expandCanvasIfNeeded(y + 200);
+      editor.focus();
+    }
+
+    // --- 4. ATTACH INTERACTIVE EVENTS TO ANY TEXT BOX (NEW OR RESTORED) ---
+    function attachTextBoxEvents(box) {
+      if (box.dataset.initialized === 'true') return;
+      box.dataset.initialized = 'true';
+
+      const handle = box.querySelector('.box-handle');
+      const deleteBtn = box.querySelector('.delete-btn');
+
+      if (deleteBtn) {
+        deleteBtn.onclick = () => box.remove();
+      }
+
+      if (!handle) return;
+
+      let isDragging = false;
+      let startX, startY, initialLeft, initialTop;
+
+      handle.addEventListener('mousedown', (e) => {
+        if (e.target === deleteBtn) return;
+        isDragging = true;
+        startX = e.clientX;
+        startY = e.clientY;
+        initialLeft = box.offsetLeft;
+        initialTop = box.offsetTop;
+        box.style.zIndex = 60;
+      });
+
+      window.addEventListener('mousemove', (e) => {
+        if (!isDragging) return;
+        const dx = e.clientX - startX;
+        const dy = e.clientY - startY;
+
+        // Keep within horizontal bounds of the whiteboard, allow infinite downward movement
+        const maxLeft = whiteboard.offsetWidth - box.offsetWidth;
+        const newLeft = Math.min(Math.max(0, initialLeft + dx), maxLeft);
+        const newTop = Math.max(0, initialTop + dy);
+
+        box.style.left = newLeft + 'px';
+        box.style.top = newTop + 'px';
+
+        expandCanvasIfNeeded(newTop + box.offsetHeight);
+      });
+
+      window.addEventListener('mouseup', () => {
+        if (isDragging) {
+          isDragging = false;
+          box.style.zIndex = 10;
+        }
+      });
+    }
+
+    // Re-hydrate any saved text boxes when opening a saved whiteboard HTML file
+    document.querySelectorAll('.text-box').forEach(attachTextBoxEvents);
+
+    // --- 5. SAVE WHITEBOARD WITH HIGH-RES PDF PAGES & WRITTEN NOTES ---
+    async function saveWhiteboard() {
+      saveBtn.disabled = true;
+      statusEl.textContent = 'Saving high-res whiteboard...';
+
+      // Yield a frame so the status message renders immediately
+      await new Promise(resolve => setTimeout(resolve, 30));
+
+      try {
+        // Clone the entire document so live canvases/inputs aren't disrupted
+        const clonedDoc = document.documentElement.cloneNode(true);
+
+        // Reset transient UI state in the exported copy
+        const clonedStatus = clonedDoc.querySelector('#status');
+        if (clonedStatus) clonedStatus.textContent = '';
+
+        const clonedBanner = clonedDoc.querySelector('#message-banner');
+        if (clonedBanner) clonedBanner.style.display = 'none';
+
+        const clonedSaveBtn = clonedDoc.querySelector('#save-btn');
+        if (clonedSaveBtn) clonedSaveBtn.disabled = false;
+
+        // Lock in exact resized dimensions & positions of every text box
+        const liveBoxes = document.querySelectorAll('.text-box');
+        const clonedBoxes = clonedDoc.querySelectorAll('.text-box');
+        liveBoxes.forEach((liveBox, index) => {
+          const clonedBox = clonedBoxes[index];
+          if (!clonedBox) return;
+          clonedBox.style.left = liveBox.style.left || (liveBox.offsetLeft + 'px');
+          clonedBox.style.top = liveBox.style.top || (liveBox.offsetTop + 'px');
+          clonedBox.style.width = liveBox.offsetWidth + 'px';
+          clonedBox.style.height = liveBox.offsetHeight + 'px';
+          clonedBox.style.zIndex = '10';
+          delete clonedBox.dataset.initialized;
+        });
+
+        // Convert high-resolution 4x canvases into lossless PNG images so they persist when reopened
+        const liveCanvases = document.querySelectorAll('#pdf-stack canvas');
+        const clonedCanvases = clonedDoc.querySelectorAll('#pdf-stack canvas');
+        for (let i = 0; i < liveCanvases.length; i++) {
+          statusEl.textContent = `Packaging page ${i + 1} of ${liveCanvases.length}...`;
+          await new Promise(resolve => setTimeout(resolve, 10));
+
+          const liveCanvas = liveCanvases[i];
+          const clonedCanvas = clonedCanvases[i];
+          if (!clonedCanvas) continue;
+
+          const img = document.createElement('img');
+          img.src = liveCanvas.toDataURL('image/png');
+          img.style.width = liveCanvas.style.width;
+          img.style.height = liveCanvas.style.height;
+          img.alt = `Saved PDF Page ${i + 1}`;
+          clonedCanvas.replaceWith(img);
+        }
+
+        // Build standalone HTML file and trigger download
+        const serializedHtml = '<!DOCTYPE html>\n' + clonedDoc.outerHTML;
+        const blob = new Blob([serializedHtml], { type: 'text/html;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+
+        const dateStr = new Date().toISOString().slice(0, 10);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `Study_Whiteboard_Saved_${dateStr}.html`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+
+        setTimeout(() => URL.revokeObjectURL(url), 5000);
+
+        statusEl.textContent = 'Saved!';
+        setTimeout(() => {
+          if (statusEl.textContent === 'Saved!') statusEl.textContent = '';
+        }, 3000);
+      } catch (err) {
+        console.error(err);
+        statusEl.textContent = '';
+        showMessage('Failed to save whiteboard: ' + err.message);
+      } finally {
+        saveBtn.disabled = false;
+      }
+    }
+  </script>
+</body>
+</html>
