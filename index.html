@@ -1,11 +1,12 @@
 <!DOCTYPE html>
-<html lang="en"><head>
+<html lang="en">
+<head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Study Whiteboard</title>
   
   <!-- Load PDF.js -->
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" crossorigin="anonymous"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
@@ -297,7 +298,7 @@
         <option value="11px">11px</option>
         <option value="12px">12px</option>
         <option value="14px">14px</option>
-        <option value="15px" selected="">15px</option>
+        <option value="15px" selected>15px</option>
         <option value="16px">16px</option>
         <option value="18px">18px</option>
         <option value="20px">20px</option>
@@ -324,7 +325,7 @@
   <div id="viewport">
     <div id="whiteboard">
       <div id="pdf-stack"></div>
-    <div class="text-box active-box" style="left: 121px; top: 39px; height: 341px; width: 532px;" data-initialized="true"><div class="box-handle"><span>⋮⋮ Drag</span><button class="delete-btn" title="Delete box">×</button></div><div class="box-editor" contenteditable="true" style="font-family: system-ui, -apple-system, sans-serif; font-size: 15px;"><br></div><div class="resize-handle" title="Drag to resize box"></div></div></div>
+    </div>
   </div>
 
   <script>
@@ -980,5 +981,5 @@
       }
     }
   </script>
-
-</body></html>
+</body>
+</html>
