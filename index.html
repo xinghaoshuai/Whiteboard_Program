@@ -49,6 +49,34 @@
       background: #64748b;
       cursor: wait;
     }
+    .toolbar-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: #0f172a;
+      padding: 4px 10px;
+      border-radius: 6px;
+      border: 1px solid #334155;
+    }
+    .toolbar-group label {
+      font-size: 13px;
+      color: #cbd5e1;
+      font-weight: 500;
+    }
+    select.font-select {
+      background: #1e293b;
+      color: #f8fafc;
+      border: 1px solid #475569;
+      border-radius: 4px;
+      padding: 4px 8px;
+      font-size: 13px;
+      cursor: pointer;
+      outline: none;
+    }
+    select.font-select:hover,
+    select.font-select:focus {
+      border-color: #3b82f6;
+    }
     .hint { font-size: 13px; color: #94a3b8; }
     #status { font-size: 13px; color: #38bdf8; margin-left: auto; }
 
@@ -117,15 +145,13 @@
       overflow: hidden;
     }
     .pdf-page canvas,
-    .pdf-page img {
-      display: block;
-    }
-
-    /* Draggable Text Boxes */
+    /* Draggable & Resizable Text Boxes */
     .text-box {
       position: absolute;
       width: 320px;
-      min-height: 100px;
+      height: 140px;
+      min-width: 160px;
+      min-height: 75px;
       background: rgba(255, 255, 255, 0.96);
       border: 1px solid #94a3b8;
       border-radius: 6px;
@@ -136,6 +162,7 @@
       overflow: hidden;
       z-index: 10;
     }
+    .text-box.active-box,
     .text-box:focus-within {
       border-color: #3b82f6;
       box-shadow: 0 6px 18px rgba(59, 130, 246, 0.2);
@@ -143,6 +170,7 @@
     }
     .box-handle {
       height: 22px;
+      flex-shrink: 0;
       background: #f1f5f9;
       border-bottom: 1px solid #e2e8f0;
       cursor: grab;
@@ -167,7 +195,7 @@
 
     .box-editor {
       flex: 1;
-      padding: 10px 12px;
+      padding: 10px 12px 16px 12px;
       outline: none;
       font-size: 15px;
       line-height: 1.5;
@@ -178,6 +206,24 @@
     .box-editor:empty:before {
       content: "Type notes here...";
       color: #94a3b8;
+    }
+
+    /* Visible Bottom-Right Corner Resize Handle */
+    .resize-handle {
+      position: absolute;
+      right: 0;
+      bottom: 0;
+      width: 16px;
+      height: 16px;
+      cursor: nwse-resize;
+      background: linear-gradient(135deg, transparent 50%, #94a3b8 50%, #94a3b8 62%, transparent 62%, transparent 74%, #94a3b8 74%, #94a3b8 86%, transparent 86%);
+      border-bottom-right-radius: 5px;
+      opacity: 0.75;
+      z-index: 5;
+    }
+    .resize-handle:hover {
+      opacity: 1;
+      background: linear-gradient(135deg, transparent 50%, #3b82f6 50%, #3b82f6 62%, transparent 62%, transparent 74%, #3b82f6 74%, #3b82f6 86%, transparent 86%);
     }
   </style>
 </head>
@@ -190,8 +236,41 @@
     <button class="save-btn" id="save-btn" onclick="saveWhiteboard()">
       💾 Save Whiteboard
     </button>
+    <div class="toolbar-group">
+      <label for="font-select">Font:</label>
+      <select id="font-select" class="font-select" title="Change font of selected or new text boxes">
+        <option value="system-ui, -apple-system, sans-serif">System Sans</option>
+        <option value="Georgia, 'Times New Roman', serif">Georgia (Serif)</option>
+        <option value="'Courier New', Courier, monospace">Courier (Mono)</option>
+        <option value="'Comic Sans MS', 'Chalkboard SE', cursive">Handwriting</option>
+        <option value="Arial, Helvetica, sans-serif">Arial</option>
+        <option value="Verdana, Geneva, sans-serif">Verdana</option>
+      </select>
+      <label for="font-size-select">Size:</label>
+      <select id="font-size-select" class="font-select" title="Change font size of selected or new text boxes">
+        <option value="6px">6px</option>
+        <option value="8px">8px</option>
+        <option value="9px">9px</option>
+        <option value="10px">10px</option>
+        <option value="11px">11px</option>
+        <option value="12px">12px</option>
+        <option value="14px">14px</option>
+        <option value="15px" selected>15px</option>
+        <option value="16px">16px</option>
+        <option value="18px">18px</option>
+        <option value="20px">20px</option>
+        <option value="24px">24px</option>
+        <option value="28px">28px</option>
+        <option value="32px">32px</option>
+        <option value="36px">36px</option>
+        <option value="42px">42px</option>
+        <option value="48px">48px</option>
+        <option value="54px">54px</option>
+        <option value="60px">60px</option>
+      </select>
+    </div>
     <input type="file" id="file-input" accept=".pdf,application/pdf" style="display: none;">
-    <span class="hint">Double-click anywhere on the whiteboard to create a draggable text box.</span>
+    <span class="hint">Double-click anywhere on the whiteboard to create a draggable &amp; resizable text box.</span>
     <span id="status"></span>
   </header>
 
@@ -214,6 +293,58 @@
     const messageBanner = document.getElementById('message-banner');
     const messageText = document.getElementById('message-text');
     const saveBtn = document.getElementById('save-btn');
+    const fontSelect = document.getElementById('font-select');
+    const fontSizeSelect = document.getElementById('font-size-select');
+
+    let activeTextBox = null;
+
+    function setActiveTextBox(box) {
+      document.querySelectorAll('.text-box.active-box').forEach(b => b.classList.remove('active-box'));
+      activeTextBox = box;
+      if (box) {
+        box.classList.add('active-box');
+        const editor = box.querySelector('.box-editor');
+        if (editor) {
+          if (editor.style.fontFamily) {
+            fontSelect.value = editor.style.fontFamily;
+          }
+          if (editor.style.fontSize) {
+            fontSizeSelect.value = editor.style.fontSize;
+          } else {
+            fontSizeSelect.value = '15px';
+          }
+        }
+      }
+    }
+
+    fontSelect.addEventListener('change', () => {
+      const selectedFont = fontSelect.value;
+      if (activeTextBox) {
+        const editor = activeTextBox.querySelector('.box-editor');
+        if (editor) {
+          editor.style.fontFamily = selectedFont;
+          editor.focus();
+        }
+      }
+    });
+
+    fontSizeSelect.addEventListener('change', () => {
+      const selectedSize = fontSizeSelect.value;
+      if (activeTextBox) {
+        const editor = activeTextBox.querySelector('.box-editor');
+        if (editor) {
+          editor.style.fontSize = selectedSize;
+          editor.focus();
+        }
+      }
+    });
+
+    // Clear active highlight when clicking empty whiteboard background
+    whiteboard.addEventListener('mousedown', (e) => {
+      if (e.target === whiteboard) {
+        setActiveTextBox(null);
+      }
+    });
 
     function showMessage(msg) {
       messageText.textContent = msg;
@@ -343,12 +474,21 @@
       const editor = document.createElement('div');
       editor.className = 'box-editor';
       editor.contentEditable = true;
+      editor.style.fontFamily = fontSelect.value;
+      editor.style.fontSize = fontSizeSelect.value;
+
+      // Explicit Bottom-Right Resize Grip
+      const resizeHandle = document.createElement('div');
+      resizeHandle.className = 'resize-handle';
+      resizeHandle.title = 'Drag to resize box';
 
       box.appendChild(handle);
       box.appendChild(editor);
+      box.appendChild(resizeHandle);
       whiteboard.appendChild(box);
 
       attachTextBoxEvents(box);
+      setActiveTextBox(box);
       expandCanvasIfNeeded(y + 200);
       editor.focus();
     }
@@ -360,46 +500,167 @@
 
       const handle = box.querySelector('.box-handle');
       const deleteBtn = box.querySelector('.delete-btn');
+      const editor = box.querySelector('.box-editor');
 
-      if (deleteBtn) {
-        deleteBtn.onclick = () => box.remove();
+      // Ensure legacy/saved boxes also have the visible resize grip
+      let resizeHandle = box.querySelector('.resize-handle');
+      if (!resizeHandle) {
+        resizeHandle = document.createElement('div');
+        resizeHandle.className = 'resize-handle';
+        resizeHandle.title = 'Drag to resize box';
+        box.appendChild(resizeHandle);
       }
 
-      if (!handle) return;
+      box.addEventListener('mousedown', () => setActiveTextBox(box));
+      if (editor) {
+        editor.addEventListener('focus', () => setActiveTextBox(box));
 
+        // Handle Tab (indent) and Shift+Tab (outdent) inside the text box
+        editor.addEventListener('keydown', (e) => {
+          if (e.key === 'Tab') {
+            e.preventDefault();
+            const sel = window.getSelection();
+            if (!sel.rangeCount) return;
+
+            const range = sel.getRangeAt(0);
+            const indentStr = '    '; // 4-space indent
+
+            if (!e.shiftKey) {
+              // Indent: insert 4 spaces at cursor (replacing any active selection)
+              range.deleteContents();
+              const textNode = document.createTextNode(indentStr);
+              range.insertNode(textNode);
+              range.setStartAfter(textNode);
+              range.setEndAfter(textNode);
+              sel.removeAllRanges();
+              sel.addRange(range);
+            } else {
+              // Outdent (Shift+Tab): remove up to 4 spaces (or 1 tab) immediately before cursor or at start of current line
+              const preRange = range.cloneRange();
+              preRange.selectNodeContents(editor);
+              preRange.setEnd(range.startContainer, range.startOffset);
+              const textBefore = preRange.toString();
+
+              const lastNewline = textBefore.lastIndexOf('\n');
+              const linePrefix = textBefore.slice(lastNewline + 1);
+
+              // Check if there are spaces/tab right before cursor first, otherwise at start of the line
+              const immediateMatch = linePrefix.match(/( {1,4}|\t)$/);
+              const leadingMatch = linePrefix.match(/^( {1,4}|\t)/);
+
+              let deleteOffsetFromEnd = 0;
+              let charsToRemove = 0;
+
+              if (immediateMatch) {
+                charsToRemove = immediateMatch[0].length;
+                deleteOffsetFromEnd = charsToRemove;
+              } else if (leadingMatch) {
+                charsToRemove = leadingMatch[0].length;
+                deleteOffsetFromEnd = linePrefix.length;
+              }
+
+              if (charsToRemove > 0) {
+                // Walk text nodes in editor to remove the exact character slice
+                const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT, null);
+                let charCount = 0;
+                const targetStart = textBefore.length - deleteOffsetFromEnd;
+                const targetEnd = targetStart + charsToRemove;
+                let node;
+
+                while ((node = walker.nextNode())) {
+                  const nextCount = charCount + node.nodeValue.length;
+                  if (targetEnd > charCount && targetStart < nextCount) {
+                    const localStart = Math.max(0, targetStart - charCount);
+                    const localEnd = Math.min(node.nodeValue.length, targetEnd - charCount);
+                    const delRange = document.createRange();
+                    delRange.setStart(node, localStart);
+                    delRange.setEnd(node, localEnd);
+                    delRange.deleteContents();
+                    break;
+                  }
+                  charCount = nextCount;
+                }
+              }
+            }
+          }
+        });
+      }
+
+      if (deleteBtn) {
+        deleteBtn.onclick = () => {
+          if (activeTextBox === box) activeTextBox = null;
+          box.remove();
+        };
+      }
+
+      // Dragging logic
       let isDragging = false;
-      let startX, startY, initialLeft, initialTop;
+      let dragStartX, dragStartY, initialLeft, initialTop;
 
-      handle.addEventListener('mousedown', (e) => {
-        if (e.target === deleteBtn) return;
-        isDragging = true;
-        startX = e.clientX;
-        startY = e.clientY;
-        initialLeft = box.offsetLeft;
-        initialTop = box.offsetTop;
+      if (handle) {
+        handle.addEventListener('mousedown', (e) => {
+          if (e.target === deleteBtn) return;
+          isDragging = true;
+          dragStartX = e.clientX;
+          dragStartY = e.clientY;
+          initialLeft = box.offsetLeft;
+          initialTop = box.offsetTop;
+          box.style.zIndex = 60;
+        });
+      }
+
+      // Resizing logic
+      let isResizing = false;
+      let resizeStartX, resizeStartY, initialWidth, initialHeight;
+
+      resizeHandle.addEventListener('mousedown', (e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        setActiveTextBox(box);
+        isResizing = true;
+        resizeStartX = e.clientX;
+        resizeStartY = e.clientY;
+        initialWidth = box.offsetWidth;
+        initialHeight = box.offsetHeight;
         box.style.zIndex = 60;
       });
 
       window.addEventListener('mousemove', (e) => {
-        if (!isDragging) return;
-        const dx = e.clientX - startX;
-        const dy = e.clientY - startY;
+        if (isDragging) {
+          const dx = e.clientX - dragStartX;
+          const dy = e.clientY - dragStartY;
 
-        // Keep within horizontal bounds of the whiteboard, allow infinite downward movement
-        const maxLeft = whiteboard.offsetWidth - box.offsetWidth;
-        const newLeft = Math.min(Math.max(0, initialLeft + dx), maxLeft);
-        const newTop = Math.max(0, initialTop + dy);
+          // Keep within horizontal bounds of the whiteboard, allow infinite downward movement
+          const maxLeft = whiteboard.offsetWidth - box.offsetWidth;
+          const newLeft = Math.min(Math.max(0, initialLeft + dx), maxLeft);
+          const newTop = Math.max(0, initialTop + dy);
 
-        box.style.left = newLeft + 'px';
-        box.style.top = newTop + 'px';
+          box.style.left = newLeft + 'px';
+          box.style.top = newTop + 'px';
 
-        expandCanvasIfNeeded(newTop + box.offsetHeight);
+          expandCanvasIfNeeded(newTop + box.offsetHeight);
+        }
+
+        if (isResizing) {
+          const dx = e.clientX - resizeStartX;
+          const dy = e.clientY - resizeStartY;
+
+          const maxWidth = whiteboard.offsetWidth - box.offsetLeft;
+          const newWidth = Math.min(Math.max(160, initialWidth + dx), maxWidth);
+          const newHeight = Math.max(75, initialHeight + dy);
+
+          box.style.width = newWidth + 'px';
+          box.style.height = newHeight + 'px';
+
+          expandCanvasIfNeeded(box.offsetTop + newHeight);
+        }
       });
 
       window.addEventListener('mouseup', () => {
-        if (isDragging) {
+        if (isDragging || isResizing) {
           isDragging = false;
-          box.style.zIndex = 10;
+          isResizing = false;
+          box.style.zIndex = '';
         }
       });
     }
@@ -435,11 +696,12 @@
         liveBoxes.forEach((liveBox, index) => {
           const clonedBox = clonedBoxes[index];
           if (!clonedBox) return;
+          clonedBox.classList.remove('active-box');
           clonedBox.style.left = liveBox.style.left || (liveBox.offsetLeft + 'px');
           clonedBox.style.top = liveBox.style.top || (liveBox.offsetTop + 'px');
           clonedBox.style.width = liveBox.offsetWidth + 'px';
           clonedBox.style.height = liveBox.offsetHeight + 'px';
-          clonedBox.style.zIndex = '10';
+          clonedBox.style.zIndex = '';
           delete clonedBox.dataset.initialized;
         });
 
