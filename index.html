@@ -1,12 +1,11 @@
 <!DOCTYPE html>
-<html lang="en">
-<head>
+<html lang="en"><head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Study Whiteboard</title>
   
   <!-- Load PDF.js -->
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" crossorigin="anonymous"></script>
 
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
@@ -208,6 +207,49 @@
       color: #94a3b8;
     }
 
+    /* Resizable Pasted Images Inside Text Boxes */
+    .pasted-image-wrapper {
+      position: relative;
+      display: inline-block;
+      max-width: 100%;
+      margin: 4px 0;
+      vertical-align: middle;
+      user-select: none;
+      line-height: 0;
+      border-radius: 4px;
+    }
+    .pasted-image-wrapper:hover,
+    .pasted-image-wrapper.selected-img {
+      outline: 2px solid #3b82f6;
+      outline-offset: 1px;
+    }
+    .pasted-image-wrapper img {
+      display: block;
+      width: 100%;
+      height: auto;
+      border-radius: 4px;
+      pointer-events: none;
+    }
+    .img-resize-handle {
+      position: absolute;
+      right: -4px;
+      bottom: -4px;
+      width: 14px;
+      height: 14px;
+      background: #3b82f6;
+      border: 2px solid #ffffff;
+      border-radius: 3px;
+      cursor: nwse-resize;
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+      opacity: 0;
+      transition: opacity 0.15s ease;
+      z-index: 6;
+    }
+    .pasted-image-wrapper:hover .img-resize-handle,
+    .pasted-image-wrapper.selected-img .img-resize-handle {
+      opacity: 1;
+    }
+
     /* Visible Bottom-Right Corner Resize Handle */
     .resize-handle {
       position: absolute;
@@ -255,7 +297,7 @@
         <option value="11px">11px</option>
         <option value="12px">12px</option>
         <option value="14px">14px</option>
-        <option value="15px" selected>15px</option>
+        <option value="15px" selected="">15px</option>
         <option value="16px">16px</option>
         <option value="18px">18px</option>
         <option value="20px">20px</option>
@@ -282,7 +324,7 @@
   <div id="viewport">
     <div id="whiteboard">
       <div id="pdf-stack"></div>
-    </div>
+    <div class="text-box active-box" style="left: 121px; top: 39px; height: 341px; width: 532px;" data-initialized="true"><div class="box-handle"><span>⋮⋮ Drag</span><button class="delete-btn" title="Delete box">×</button></div><div class="box-editor" contenteditable="true" style="font-family: system-ui, -apple-system, sans-serif; font-size: 15px;"><br></div><div class="resize-handle" title="Drag to resize box"></div></div></div>
   </div>
 
   <script>
@@ -343,6 +385,9 @@
     whiteboard.addEventListener('mousedown', (e) => {
       if (e.target === whiteboard) {
         setActiveTextBox(null);
+      }
+      if (!e.target.closest('.pasted-image-wrapper')) {
+        document.querySelectorAll('.pasted-image-wrapper.selected-img').forEach(w => w.classList.remove('selected-img'));
       }
     });
 
@@ -515,7 +560,7 @@
       if (editor) {
         editor.addEventListener('focus', () => setActiveTextBox(box));
 
-        // Handle Tab (indent) and Shift+Tab (outdent) inside the text box
+        // Handle Tab (5-space indent) and Shift+Tab (5-space outdent) inside the text box
         editor.addEventListener('keydown', (e) => {
           if (e.key === 'Tab') {
             e.preventDefault();
@@ -523,10 +568,10 @@
             if (!sel.rangeCount) return;
 
             const range = sel.getRangeAt(0);
-            const indentStr = '    '; // 4-space indent
+            const indentStr = '     '; // 5-space indent
 
             if (!e.shiftKey) {
-              // Indent: insert 4 spaces at cursor (replacing any active selection)
+              // Indent: insert 5 spaces at cursor (replacing any active selection)
               range.deleteContents();
               const textNode = document.createTextNode(indentStr);
               range.insertNode(textNode);
@@ -535,7 +580,7 @@
               sel.removeAllRanges();
               sel.addRange(range);
             } else {
-              // Outdent (Shift+Tab): remove up to 4 spaces (or 1 tab) immediately before cursor or at start of current line
+              // Outdent (Shift+Tab): remove up to 5 spaces (or 1 tab) immediately before cursor or at start of current line
               const preRange = range.cloneRange();
               preRange.selectNodeContents(editor);
               preRange.setEnd(range.startContainer, range.startOffset);
@@ -545,8 +590,8 @@
               const linePrefix = textBefore.slice(lastNewline + 1);
 
               // Check if there are spaces/tab right before cursor first, otherwise at start of the line
-              const immediateMatch = linePrefix.match(/( {1,4}|\t)$/);
-              const leadingMatch = linePrefix.match(/^( {1,4}|\t)/);
+              const immediateMatch = linePrefix.match(/( {1,5}|\t)$/);
+              const leadingMatch = linePrefix.match(/^( {1,5}|\t)/);
 
               let deleteOffsetFromEnd = 0;
               let charsToRemove = 0;
@@ -584,6 +629,46 @@
             }
           }
         });
+
+        // Handle pasting images cleanly into resizable wrappers
+        editor.addEventListener('paste', (e) => {
+          const clipboardData = e.clipboardData || window.clipboardData;
+          if (!clipboardData) return;
+
+          // 1. Check direct clipboard image files (screenshots, copied images)
+          const items = Array.from(clipboardData.items || []);
+          const imageItem = items.find(item => item.type && item.type.startsWith('image/'));
+          if (imageItem) {
+            e.preventDefault();
+            const file = imageItem.getAsFile();
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = (event) => {
+              insertResizableImageAtCursor(editor, box, event.target.result);
+            };
+            reader.readAsDataURL(file);
+            return;
+          }
+
+          // 2. Check HTML clipboard payload containing an <img> tag
+          const htmlData = clipboardData.getData('text/html');
+          if (htmlData && htmlData.includes('<img')) {
+            const parser = new DOMParser();
+            const doc = parser.parseFromString(htmlData, 'text/html');
+            const pastedImg = doc.querySelector('img');
+            if (pastedImg && pastedImg.src) {
+              e.preventDefault();
+              insertResizableImageAtCursor(editor, box, pastedImg.src);
+              return;
+            }
+          }
+
+          // Fallback: upgrade any raw <img> inserted natively after paste
+          setTimeout(() => upgradeImagesInEditor(editor, box), 0);
+        });
+
+        // Re-hydrate any images already present in the editor (e.g., from a saved whiteboard)
+        upgradeImagesInEditor(editor, box);
       }
 
       if (deleteBtn) {
@@ -665,6 +750,143 @@
       });
     }
 
+    // --- HELPER: INSERT & MAKE PASTED IMAGES RESIZABLE INSIDE TEXT BOXES ---
+    function insertResizableImageAtCursor(editor, box, src) {
+      editor.focus();
+      const wrapper = createResizableImageWrapper(src);
+
+      const sel = window.getSelection();
+      if (sel && sel.rangeCount > 0 && editor.contains(sel.getRangeAt(0).commonAncestorContainer)) {
+        const range = sel.getRangeAt(0);
+        range.deleteContents();
+        range.insertNode(wrapper);
+        range.setStartAfter(wrapper);
+        range.setEndAfter(wrapper);
+        sel.removeAllRanges();
+        sel.addRange(range);
+      } else {
+        editor.appendChild(wrapper);
+      }
+
+      attachImageResizeEvents(wrapper, editor, box);
+
+      const img = wrapper.querySelector('img');
+      const fitInitialSize = () => {
+        const maxInitialWidth = Math.max(80, editor.clientWidth - 28);
+        const naturalW = img.naturalWidth || maxInitialWidth;
+        const targetWidth = Math.min(naturalW, maxInitialWidth);
+        wrapper.style.width = targetWidth + 'px';
+        wrapper.style.height = 'auto';
+
+        // Gently grow the text box height if the pasted image is taller than the box
+        requestAnimationFrame(() => {
+          const neededHeight = Math.min(480, wrapper.offsetHeight + 64);
+          if (box.offsetHeight < neededHeight) {
+            box.style.height = neededHeight + 'px';
+            expandCanvasIfNeeded(box.offsetTop + neededHeight);
+          }
+        });
+      };
+
+      if (img.complete && img.naturalWidth) {
+        fitInitialSize();
+      } else {
+        img.onload = fitInitialSize;
+      }
+    }
+
+    function createResizableImageWrapper(src, existingWidth = '') {
+      const wrapper = document.createElement('span');
+      wrapper.className = 'pasted-image-wrapper';
+      wrapper.contentEditable = 'false';
+      if (existingWidth) {
+        wrapper.style.width = existingWidth;
+      }
+
+      const img = document.createElement('img');
+      img.src = src;
+      img.alt = 'Pasted image';
+      img.draggable = false;
+
+      const handle = document.createElement('span');
+      handle.className = 'img-resize-handle';
+      handle.title = 'Drag to resize image';
+
+      wrapper.appendChild(img);
+      wrapper.appendChild(handle);
+      return wrapper;
+    }
+
+    function upgradeImagesInEditor(editor, box) {
+      // Wrap any standalone <img> tags that aren't wrapped yet
+      editor.querySelectorAll('img').forEach((img) => {
+        if (img.closest('.pasted-image-wrapper')) return;
+        const existingWidth = img.style.width || (img.getAttribute('width') ? img.getAttribute('width') + 'px' : '');
+        const wrapper = createResizableImageWrapper(img.src, existingWidth);
+        img.replaceWith(wrapper);
+      });
+
+      // Attach resize handlers to all wrappers inside this editor
+      editor.querySelectorAll('.pasted-image-wrapper').forEach((wrapper) => {
+        attachImageResizeEvents(wrapper, editor, box);
+      });
+    }
+
+    function attachImageResizeEvents(wrapper, editor, box) {
+      if (wrapper.dataset.imgResizeInit === 'true') return;
+      wrapper.dataset.imgResizeInit = 'true';
+
+      wrapper.contentEditable = 'false';
+      const img = wrapper.querySelector('img');
+      if (img) img.draggable = false;
+
+      let handle = wrapper.querySelector('.img-resize-handle');
+      if (!handle) {
+        handle = document.createElement('span');
+        handle.className = 'img-resize-handle';
+        handle.title = 'Drag to resize image';
+        wrapper.appendChild(handle);
+      }
+
+      wrapper.addEventListener('mousedown', (e) => {
+        e.stopPropagation();
+        setActiveTextBox(box);
+        document.querySelectorAll('.pasted-image-wrapper.selected-img').forEach(w => w.classList.remove('selected-img'));
+        wrapper.classList.add('selected-img');
+      });
+
+      let isImgResizing = false;
+      let startX = 0;
+      let startWidth = 0;
+
+      handle.addEventListener('mousedown', (e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        setActiveTextBox(box);
+        document.querySelectorAll('.pasted-image-wrapper.selected-img').forEach(w => w.classList.remove('selected-img'));
+        wrapper.classList.add('selected-img');
+
+        isImgResizing = true;
+        startX = e.clientX;
+        startWidth = wrapper.offsetWidth || (img ? img.offsetWidth : 150);
+      });
+
+      window.addEventListener('mousemove', (e) => {
+        if (!isImgResizing) return;
+        const dx = e.clientX - startX;
+        const maxWidth = Math.max(40, editor.clientWidth - 24);
+        const newWidth = Math.min(Math.max(40, startWidth + dx), maxWidth);
+        wrapper.style.width = newWidth + 'px';
+        wrapper.style.height = 'auto';
+      });
+
+      window.addEventListener('mouseup', () => {
+        if (isImgResizing) {
+          isImgResizing = false;
+        }
+      });
+    }
+
     // Re-hydrate any saved text boxes when opening a saved whiteboard HTML file
     document.querySelectorAll('.text-box').forEach(attachTextBoxEvents);
 
@@ -703,6 +925,12 @@
           clonedBox.style.height = liveBox.offsetHeight + 'px';
           clonedBox.style.zIndex = '';
           delete clonedBox.dataset.initialized;
+        });
+
+        // Clean up transient selection & re-init flags on pasted images so saved dimensions persist cleanly
+        clonedDoc.querySelectorAll('.pasted-image-wrapper').forEach((wrapper) => {
+          wrapper.classList.remove('selected-img');
+          delete wrapper.dataset.imgResizeInit;
         });
 
         // Convert high-resolution 4x canvases into lossless PNG images so they persist when reopened
@@ -752,5 +980,5 @@
       }
     }
   </script>
-</body>
-</html>
+
+</body></html>
